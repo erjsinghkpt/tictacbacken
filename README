@@ -107,3 +107,12 @@ During development, several architectural and build-pipeline challenges were sol
 Now that you have this documentation saved, the hardest DevOps hurdles are completely behind you.
 
 Are you ready to jump into Phase 3 and Phase 4? We will write the actual Tic-Tac-Toe matchmaking and game logic into that `main.ts` file!
+
+## 🛠️ Daily Development Workflow
+
+To make iteration fast, use the provided development script. This script automates the teardown, compilation, deployment, and health testing of the server.
+
+### Running the Dev Script
+```bash
+cd Backend
+./dev.sh

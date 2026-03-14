@@ -50,5 +50,22 @@ else
     echo "❌ TEST FAILED: Server is up but the response logic is incorrect."
     echo "Response received: $RESPONSE"
     echo "Check logs with: docker-compose logs nakama"
+fi
+
+# --- 6. Automated Curl Test ---
+echo "🧪 Running Smoke Test (RPC try_join_or_create)..."
+# NOTE: Updated to look for our new "Tic-Tac-Toe Server Active!" message
+RESPONSE1=$(curl -s -X POST "http://127.0.0.1:7350/v2/rpc/try_join_or_create?http_key=defaultkey" \
+     -H "Content-Type: application/json" \
+     -d '"{}"')
+
+# Validation logic
+if [[ $RESPONSE1 == *"Tic-Tac-Toe Server Active!"* ]]; then
+    echo "✅ DEPLOYMENT SUCCESSFUL!"
+    echo "Server Response: $RESPONSE1"
+else
+    echo "❌ TEST FAILED: Server is up but the response logic is incorrect."
+    echo "Response received: $RESPONSE1"
+    echo "Check logs with: docker-compose logs nakama"
     exit 1
 fi

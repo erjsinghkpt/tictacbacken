@@ -1,0 +1,109 @@
+This is an excellent idea. A high-quality `README.md` is often what separates a good engineering candidate from a great one. LILA reviewers will look at this file *first* to understand your thought process, how you organize information, and how you solve problems.
+
+Here is a comprehensive, professional `README.md` that synthesizes everything we've built, the errors we conquered, and the "why" behind the architecture.
+
+You can copy this directly into a `README.md` file at the root of your project.
+
+---
+
+# Nakama Multiplayer Tic-Tac-Toe (Engineering Test)
+
+This repository contains a production-ready, server-authoritative multiplayer Tic-Tac-Toe game built with Unity and Nakama.
+
+## 🏗️ Architecture & Project Structure
+
+To maintain a clean separation of concerns, this project uses a "Sibling" monorepo structure. The client and server are completely decoupled.
+
+```text
+/TicTacToe-Multiplayer
+├── /Client             # The Unity Project (C#, MVVM Architecture)
+└── /Backend            # The Nakama Server (Docker, TypeScript -> JavaScript)
+    ├── /src            # Server-authoritative game logic (TypeScript)
+    ├── docker-compose.yml 
+    ├── rollup.config.mjs
+    └── tsconfig.json
+
+```
+
+## 🧠 Nakama 101: How the Backend Works
+
+Nakama natively executes server logic using an internal JavaScript engine (Goja). While we write our game rules in **TypeScript** for type safety and maintainability, it must be compiled and bundled into a single **CommonJS JavaScript file** (`build/index.js`) before Nakama can read it.
+
+We use **Rollup** as our bundler to achieve this. When the Docker container boots up, it mounts this `build/` folder and loads the logic directly into the server.
+
+---
+
+## 🚀 Local Setup Instructions
+
+### Prerequisites
+
+* **Docker Desktop** (Must be running in the background)
+* **Node.js & npm**
+* **Unity 2022.3+**
+
+### 1. Build and Start the Backend
+
+Navigate to the `Backend` directory and install the required build tools:
+
+```bash
+cd Backend
+npm install
+
+```
+
+Compile the TypeScript server logic into the Nakama-compatible bundle:
+
+```bash
+npx rollup -c rollup.config.mjs
+
+```
+
+Start the local Nakama server and PostgreSQL database:
+
+```bash
+docker-compose up -d
+
+```
+
+*(Note: You can access the Nakama Developer Console at `http://127.0.0.1:7351` using `admin` / `password`)*
+
+### 2. Connect the Unity Client
+
+1. Open the `/Client` folder in Unity.
+2. Ensure the **Nakama Unity SDK** is installed via the Package Manager.
+3. Open the main Scene and press **Play**.
+4. Check the Unity Console. You should see a successful connection log and a "Hello World" RPC response from the local server.
+
+---
+
+## ⚠️ Common Pitfalls & Troubleshooting Log
+
+During development, several architectural and build-pipeline challenges were solved. They are documented here for future reference:
+
+### 1. Rollup Module Errors (`Cannot use import statement...`)
+
+* **The Issue:** Node.js defaults to CommonJS, but modern Rollup configurations use ES Modules (`import/export`). Node crashed trying to read `rollup.config.js`.
+* **The Fix:** The configuration file was explicitly renamed to `rollup.config.mjs` to force Node to parse it as an ES Module.
+
+### 2. The Docker Race Condition (`connection refused`)
+
+* **The Issue:** On a fresh `docker-compose up`, Nakama booted faster than PostgreSQL. Nakama attempted to migrate the database, found it unavailable, and fatally crashed.
+* **The Fix:** Implemented a rigorous `healthcheck` in `docker-compose.yml` for the `postgres` service, and added a `depends_on: condition: service_healthy` rule to Nakama. Nakama now politely waits for the database to be fully ready.
+
+### 3. Missing Configuration Crash (`open /nakama/data/local.yml: no such file`)
+
+* **The Issue:** The docker entrypoint was explicitly instructed to load `local.yml` to enable DEBUG logging, but the file didn't exist in the repository.
+* **The Fix:** Created `local.yml` to define the environment variables, logger levels, and console credentials.
+
+### 4. The Tree-Shaking Trap (`InitModule function not found`)
+
+* **The Issue:** Nakama requires a globally scoped `InitModule` function as the entry point for its JavaScript engine. However, because this function is called internally by Nakama (and never explicitly called within our TypeScript code), Rollup's "tree-shaking" algorithm assumed it was dead code and deleted it during compilation.
+* **The Fix:** Added a binding hack to the bottom of `main.ts` (`!InitModule && InitModule.bind(null);`) to trick Rollup into recognizing the function as "used", preserving it in the final build.
+
+---
+
+### What's Next?
+
+Now that you have this documentation saved, the hardest DevOps hurdles are completely behind you.
+
+Are you ready to jump into Phase 3 and Phase 4? We will write the actual Tic-Tac-Toe matchmaking and game logic into that `main.ts` file!

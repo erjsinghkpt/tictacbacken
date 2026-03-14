@@ -1,0 +1,10 @@
+name: local-nakama
+data_dir: "/nakama/data"
+
+logger:
+  level: "DEBUG"
+
+console:
+  port: 7351
+  username: "admin"
+  password: "password"

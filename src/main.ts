@@ -8,6 +8,7 @@ interface GameState {
     isBotMatch: boolean;
     botUserId: string;
     maxPlayers: number;
+    winner: string | null; // "X", "O", or "draw"
 }
 
 // =======================================================================
@@ -108,6 +109,22 @@ const matchInit: nkruntime.MatchInitFunction = (ctx, logger, nk, params) => {
     return { state, tickRate: 1, label: matchLabel };
 };
 
+const checkWinner = (board: any[]): string | null => {
+    const wins = [
+        [0, 1, 2], [3, 4, 5], [6, 7, 8], // Rows
+        [0, 3, 6], [1, 4, 7], [2, 5, 8], // Cols
+        [0, 4, 8], [2, 4, 6]             // Diagonals
+    ];
+
+    for (const [a, b, c] of wins) {
+        if (board[a] !== 0 && board[a] === board[b] && board[a] === board[c]) {
+            return board[a]; // Returns "X" or "O"
+        }
+    }
+
+    if (board.every(cell => cell !== 0)) return "draw";
+    return null;
+};
 const matchJoinAttempt: nkruntime.MatchJoinAttemptFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, presence, metadata) => {
     logger.debug(`[matchJoinAttempt] Tick: ${tick}. User ${presence.userId} attempting to join.`);
     logger.debug(`[matchJoinAttempt] Presence info: ${JSON.stringify(presence)}, Metadata: ${JSON.stringify(metadata)}`);
@@ -143,66 +160,46 @@ const matchJoin: nkruntime.MatchJoinFunction = (ctx, logger, nk, dispatcher, tic
 };
 
 const matchLoop: nkruntime.MatchLoopFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, messages) => {
-    
-    if (messages.length > 0) {
-        logger.debug(`[matchLoop] Tick: ${tick}. Processing ${messages.length} incoming message(s).`);
-    }
+    // If the game is already over, ignore moves
+    if (state.winner) return { state };
 
     // 1. Process Human Messages
     for (const message of messages) {
-        logger.debug(`[matchLoop] Received message opCode: ${message.opCode} from user: ${message.sender.userId}`);
-        
         if (message.opCode === 1) { 
-            try {
-                const moveString = nk.binaryToString(message.data);
-                logger.debug(`[matchLoop] Decoding move data: ${moveString}`);
+            const moveData = JSON.parse(nk.binaryToString(message.data));
+            const playerMark = state.marks[message.sender.userId];
+
+            if (playerMark === state.nextTurn && state.board[moveData.position] === 0) {
+                state.board[moveData.position] = playerMark;
                 
-                const moveData = JSON.parse(moveString);
-                const playerMark = state.marks[message.sender.userId];
-
-                logger.debug(`[matchLoop] User ${message.sender.userId} (Mark ${playerMark}) attempting move at position ${moveData.position}. Current turn: ${state.nextTurn}`);
-
-                if (playerMark === state.nextTurn) {
-                    if (state.board[moveData.position] === 0) {
-                        logger.info(`[matchLoop] Valid move by ${playerMark} at position ${moveData.position}.`);
-                        state.board[moveData.position] = playerMark;
-                        state.nextTurn = (state.nextTurn === "X") ? "O" : "X";
-                        
-                        logger.debug(`[matchLoop] Broadcasting new state. Next turn is: ${state.nextTurn}`);
-                        dispatcher.broadcastMessage(1, JSON.stringify(state));
-                    } else {
-                        logger.warn(`[matchLoop] Invalid move: Position ${moveData.position} is already taken.`);
-                    }
-                } else {
-                    logger.warn(`[matchLoop] Invalid move: It is not player ${playerMark}'s turn.`);
+                // CHECK FOR WINNER
+                state.winner = checkWinner(state.board);
+                
+                if (!state.winner) {
+                    state.nextTurn = (state.nextTurn === "X") ? "O" : "X";
                 }
-            } catch (error) {
-                logger.error(`[matchLoop] Error processing message opCode 1: ${(error as Error).message}`);
+
+                dispatcher.broadcastMessage(1, JSON.stringify(state));
             }
         }
     }
 
     // 2. Process Bot Logic
-    if (state.nextTurn === "O" && state.marks[state.botUserId] === "O") {
-        logger.debug(`[matchLoop] Tick: ${tick}. It's the Bot's turn.`);
-        
-        const emptyIndices: number[] = [];
-        for (let i = 0; i < state.board.length; i++) {
-            if (state.board[i] === 0) emptyIndices.push(i);
-        }
+    if (!state.winner && state.nextTurn === "O" && state.marks[state.botUserId] === "O") {
+        const emptyIndices = state.board.map((v, i) => v === 0 ? i : -1).filter(v => v !== -1);
 
         if (emptyIndices.length > 0) {
-            // Pick a random available spot for Tic-Tac-Toe
             const botChoice = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
-            logger.info(`[matchLoop] Bot chose position ${botChoice} from available spots: [${emptyIndices.join(',')}]`);
-
             state.board[botChoice] = "O";
-            state.nextTurn = "X";
             
-            logger.debug(`[matchLoop] Broadcasting new state after bot move. Next turn is: ${state.nextTurn}`);
+            // CHECK FOR WINNER
+            state.winner = checkWinner(state.board);
+
+            if (!state.winner) {
+                state.nextTurn = "X";
+            }
+            
             dispatcher.broadcastMessage(1, JSON.stringify(state));
-        } else {
-            logger.debug(`[matchLoop] Bot skipped turn: no empty indices available.`);
         }
     }
 

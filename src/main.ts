@@ -211,9 +211,15 @@ const matchLoop: nkruntime.MatchLoopFunction = (ctx, logger, nk, dispatcher, tic
 
 const matchLeave: nkruntime.MatchLeaveFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, presences) => {
     logger.info(`[matchLeave] Tick: ${tick}. Processing ${presences.length} leaving presence(s).`);
+    
     presences.forEach(p => {
-        logger.debug(`[matchLeave] User left: ${p.userId} (was playing as ${state.marks[p.userId]})`);
+        const mark = state.marks[p.userId];
+        logger.info(`[matchLeave] User left: ${p.userId} (was playing as ${mark}). Cleaning up state.`);
+        
+        // CRITICAL: Remove the player from the dictionary so the slot opens up again
+        delete state.marks[p.userId]; 
     });
+    
     return { state };
 };
 

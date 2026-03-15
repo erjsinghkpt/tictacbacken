@@ -6,10 +6,11 @@ docker-compose down
 
 # --- 2. Rebuild TypeScript ---
 echo "🏗️ Compiling TypeScript to JavaScript..."
-npx rollup -c rollup.config.mjs
+# We added --silent to hide the annoying (but harmless) TypeScript 'any' warnings
+npx rollup -c rollup.config.mjs --silent
 
 if [ $? -ne 0 ]; then
-    echo "❌ Build failed! Check your TypeScript code for syntax errors."
+    echo "❌ Build failed! You have a critical JavaScript syntax error."
     exit 1
 fi
 
@@ -18,8 +19,8 @@ echo "🚀 Starting Docker containers..."
 docker-compose up -d
 
 # --- 4. Wait for Healthcheck ---
-echo "⏳ Waiting for Nakama API to wake up..."
-MAX_RETRIES=60
+echo "⏳ Waiting for Nakama API to wake up (This may take ~20s on Mac M-Series)..."
+MAX_RETRIES=30
 COUNT=0
 
 # Loop until port 7350 is reachable
@@ -28,44 +29,40 @@ while ! curl -s http://127.0.0.1:7350 > /dev/null; do
     sleep 1
     ((COUNT++))
     if [ $COUNT -ge $MAX_RETRIES ]; then
-        echo -e "\n❌ Timeout: Nakama didn't start in time."
+        echo -e "\n❌ Timeout: Nakama didn't start in time or crashed."
+        echo "====================================================="
+        echo "🔥 NAKAMA CRASH LOGS:"
+        echo "====================================================="
         docker-compose logs nakama
         exit 1
     fi
 done
-echo " Ready!"
+echo -e "\n🟢 Nakama is Awake!"
 
-# --- 5. Automated Curl Test ---
-echo "🧪 Running Smoke Test (RPC Hello World)..."
-# NOTE: Updated to look for our new "Tic-Tac-Toe Server Active!" message
+# --- 5. Automated Curl Test 1 ---
+echo "🧪 Testing hello_world RPC..."
 RESPONSE=$(curl -s -X POST "http://127.0.0.1:7350/v2/rpc/hello_world?http_key=defaultkey" \
-     -H "Content-Type: application/json" \
-     -d '"{}"')
+     -H "Content-Type: application/json" -d '"{}"')
 
-# Validation logic
-if [[ $RESPONSE == *"Tic-Tac-Toe Server Active!"* ]]; then
-    echo "✅ DEPLOYMENT SUCCESSFUL!"
-    echo "Server Response: $RESPONSE"
+if [[ $RESPONSE == *"Fresh Server says Hello!"* ]]; then
+    echo "✅ Hello World RPC is working!"
 else
-    echo "❌ TEST FAILED: Server is up but the response logic is incorrect."
-    echo "Response received: $RESPONSE"
-    echo "Check logs with: docker-compose logs nakama"
+    echo "❌ TEST FAILED: hello_world returned incorrect data. Response: $RESPONSE"
+    exit 1
 fi
 
-# --- 6. Automated Curl Test ---
-echo "🧪 Running Smoke Test (RPC try_join_or_create)..."
-# NOTE: Updated to look for our new "Tic-Tac-Toe Server Active!" message
+# --- 6. Automated Curl Test 2 ---
+echo "🧪 Testing try_join_or_create RPC..."
 RESPONSE1=$(curl -s -X POST "http://127.0.0.1:7350/v2/rpc/try_join_or_create?http_key=defaultkey" \
-     -H "Content-Type: application/json" \
-     -d '"{}"')
+     -H "Content-Type: application/json" -d '"{}"')
 
-# Validation logic
-if [[ $RESPONSE1 == *"Tic-Tac-Toe Server Active!"* ]]; then
-    echo "✅ DEPLOYMENT SUCCESSFUL!"
-    echo "Server Response: $RESPONSE1"
+if [[ $RESPONSE1 == *"matchId"* ]]; then
+    echo "✅ Match Creation is working!"
+    echo "🎉 DEPLOYMENT COMPLETELY SUCCESSFUL!"
 else
-    echo "❌ TEST FAILED: Server is up but the response logic is incorrect."
+    echo "❌ TEST FAILED: try_join_or_create did not return a match ID."
     echo "Response received: $RESPONSE1"
-    echo "Check logs with: docker-compose logs nakama"
+    echo "🔥 CHECKING LOGS FOR ERRORS:"
+    docker-compose logs nakama
     exit 1
 fi

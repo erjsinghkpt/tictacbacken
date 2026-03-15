@@ -1,118 +1,161 @@
 // src/main.ts
 
+// Define a unified state interface for your games
+interface GameState {
+    gameType: string;
+    board: any[];
+    marks: { [key: string]: string };
+    nextTurn: string;
+    isBotMatch: boolean;
+    botUserId: string;
+    maxPlayers: number;
+}
+
 // =======================================================================
 // PART 1: REMOTE PROCEDURE CALLS (RPCs)
 // =======================================================================
 
 const helloWorld: nkruntime.RpcFunction = function (ctx, logger, nk, payload): string {
     logger.info("Hello World RPC was called!");
-    const response = { message: "Fresh Server says Hello!", userId: ctx.userId };
-    return JSON.stringify(response);
+    return JSON.stringify({ message: "Multi-Game Server says Hello!", userId: ctx.userId });
 }
 
 /**
  * Logic:
- * 1. Look for a 'TicTacToe' match with exactly 1 human waiting.
- * 2. If found, return that ID so the second human joins.
- * 3. If none found, create a NEW match and tell it to spawn a Bot.
+ * 1. Parse the requested game type from the payload.
+ * 2. Look for an open match of that specific game type.
+ * 3. If none found, create a NEW match using that game engine.
  */
 const try_join_or_create: nkruntime.RpcFunction = function (ctx, logger, nk, payload): string {
-    const limit = 1;
+    let gameType = "tictactoe"; // Default fallback
+    let isBotMatch = true;
+
+    if (payload) {
+        try {
+            const input = JSON.parse(payload);
+            if (input.gameType) gameType = input.gameType;
+            if (input.isBotMatch !== undefined) isBotMatch = input.isBotMatch;
+        } catch (error) {
+            logger.warn("Failed to parse payload, using defaults.");
+        }
+    }
+
+    const limit = 5;
     const isAuthoritative = true;
-    const label = "TicTacToe"; 
+    const label = gameType; // Search ONLY for this game type
     const minSize = 1; 
-    const maxSize = 1; 
+    const maxSize = 1; // Looking for rooms with exactly 1 person waiting
 
     const matches = nk.matchList(limit, isAuthoritative, label, minSize, maxSize);
 
     if (matches.length > 0) {
+        logger.info(`Found open ${gameType} match: ${matches[0].matchId}`);
         return JSON.stringify({ matchId: matches[0].matchId });
     }
 
-    // No human found? Create a match with the 'isBotMatch' flag set to true
-    const newMatchId = nk.matchCreate("tictactoe", { isBotMatch: true });
+    // Create a match using the specific game module name
+    logger.info(`Creating new ${gameType} match. Bot enabled: ${isBotMatch}`);
+    const newMatchId = nk.matchCreate(gameType, { isBotMatch: isBotMatch, gameType: gameType });
+    
     return JSON.stringify({ matchId: newMatchId });
 }
 
 // =======================================================================
-// PART 2: THE MATCH HANDLERS (The "Rulebook")
+// PART 2: SHARED MATCH HANDLERS (The "Rulebook Hub")
 // =======================================================================
 
 const matchInit: nkruntime.MatchInitFunction = (ctx, logger, nk, params) => {
-    logger.info("Match Initialized. Bot Mode: %s", params?.isBotMatch);
+    const gameType = params?.gameType || "tictactoe";
+    logger.info("Match Initialized. Game: %s, Bot Mode: %s", gameType, params?.isBotMatch);
     
-    const state = {
-        board: Array(9).fill(0), // [0,0,0,0,0,0,0,0,0]
-        marks: {} as {[key: string]: string}, // Mapping: userId -> "X" or "O"
+    // Dynamic Game Configurations
+    let boardSize = 9;
+    let maxPlayers = 2;
+
+    if (gameType === "connect4") {
+        boardSize = 42; // 7x6 board
+    }
+
+    const state: GameState = {
+        gameType: gameType,
+        board: Array(boardSize).fill(0),
+        marks: {},
         nextTurn: "X",
         isBotMatch: params?.isBotMatch || false,
-        botUserId: "ai-bot-player" 
+        botUserId: `ai-bot-${gameType}`,
+        maxPlayers: maxPlayers
     };
     
-    return { state, tickRate: 1, label: "TicTacToe" };
+    return { state, tickRate: 1, label: gameType };
 };
 
-const matchJoinAttempt: nkruntime.MatchJoinAttemptFunction = (ctx, logger, nk, dispatcher, tick, state, presence, metadata) => {
+const matchJoinAttempt: nkruntime.MatchJoinAttemptFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, presence, metadata) => {
     const playerCount = Object.keys(state.marks).length;
-    // Max 2 players allowed (One human, plus either one bot or one other human)
-    return { state, accept: playerCount < 2 }; 
+    return { state, accept: playerCount < state.maxPlayers }; 
 };
 
-const matchJoin: nkruntime.MatchJoinFunction = (ctx, logger, nk, dispatcher, tick, state, presences) => {
+const matchJoin: nkruntime.MatchJoinFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, presences) => {
     presences.forEach(p => {
         if (!state.marks[p.userId]) {
-            // First person gets X, second gets O
             state.marks[p.userId] = Object.keys(state.marks).length === 0 ? "X" : "O";
-            logger.info("User %s joined as %s", p.userId, state.marks[p.userId]);
+            logger.info("User %s joined %s as %s", p.userId, state.gameType, state.marks[p.userId]);
         }
     });
 
-    // If this is a bot match and only the first human has joined, fill the second slot with the bot
+    // Bot Assignment
     if (state.isBotMatch && Object.keys(state.marks).length === 1) {
         state.marks[state.botUserId] = "O";
-        logger.info("Bot assigned to player O");
+        logger.info("%s Bot assigned to player O", state.gameType);
     }
 
     return { state };
 };
 
-const matchLoop: nkruntime.MatchLoopFunction = (ctx, logger, nk, dispatcher, tick, state, messages) => {
+const matchLoop: nkruntime.MatchLoopFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, messages) => {
     
     // 1. Process Human Messages
     for (const message of messages) {
-        if (message.opCode === 1) { // OpCode 1 = "Make Move"
+        if (message.opCode === 1) { // 1 = "Make Move"
             const moveData = JSON.parse(nk.binaryToString(message.data));
             const playerMark = state.marks[message.sender.userId];
 
-            // Validate Move: Is it their turn? Is the spot empty?
+            // Generic Validation: Is it their turn? Is the spot empty?
+            // Note: For real Connect4, you'd add "gravity" logic here to drop the piece to the lowest row.
             if (playerMark === state.nextTurn && state.board[moveData.position] === 0) {
                 state.board[moveData.position] = playerMark;
                 state.nextTurn = (state.nextTurn === "X") ? "O" : "X";
                 
-                // Broadcast updated board to everyone
                 dispatcher.broadcastMessage(1, JSON.stringify(state));
             }
         }
     }
 
-    // 2. Process Bot Logic (AI Turn)
-    // If it is 'O's turn and O is the Bot
+    // 2. Process Bot Logic
     if (state.nextTurn === "O" && state.marks[state.botUserId] === "O") {
-        const emptyIndices = [];
+        
+        // Find all empty spots
+        const emptyIndices: number[] = [];
         for (let i = 0; i < state.board.length; i++) {
             if (state.board[i] === 0) emptyIndices.push(i);
         }
 
         if (emptyIndices.length > 0) {
-            // Pick a random available spot
-            const botChoice = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
-            
+            let botChoice = 0;
+
+            // Strategy switches based on the game
+            if (state.gameType === "tictactoe") {
+                // Random move for TicTacToe
+                botChoice = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
+            } else if (state.gameType === "connect4") {
+                // Very basic Connect4 logic: Just pick a random valid slot for demonstration
+                // Real logic would calculate columns and lowest available rows
+                botChoice = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
+            }
+
             state.board[botChoice] = "O";
             state.nextTurn = "X";
             
-            logger.info("Bot moved to position %d", botChoice);
-
-            // Broadcast the bot's move to the human player
+            logger.info("Bot moved to position %d in %s", botChoice, state.gameType);
             dispatcher.broadcastMessage(1, JSON.stringify(state));
         }
     }
@@ -120,16 +163,17 @@ const matchLoop: nkruntime.MatchLoopFunction = (ctx, logger, nk, dispatcher, tic
     return { state };
 };
 
-const matchLeave: nkruntime.MatchLeaveFunction = (ctx, logger, nk, dispatcher, tick, state, presences) => {
+const matchLeave: nkruntime.MatchLeaveFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, presences) => {
     presences.forEach(p => logger.info("Player %s left", p.userId));
+    // Optional: Add logic to end game if someone leaves early
     return { state };
 };
 
-const matchTerminate: nkruntime.MatchTerminateFunction = (ctx, logger, nk, dispatcher, tick, state, graceSeconds) => {
+const matchTerminate: nkruntime.MatchTerminateFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, graceSeconds) => {
     return { state };
 };
 
-const matchSignal: nkruntime.MatchSignalFunction = (ctx, logger, nk, dispatcher, tick, state, data) => {
+const matchSignal: nkruntime.MatchSignalFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, data) => {
     return { state, data };
 };
 
@@ -138,24 +182,28 @@ const matchSignal: nkruntime.MatchSignalFunction = (ctx, logger, nk, dispatcher,
 // =======================================================================
 
 function InitModule(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkruntime.Nakama, initializer: nkruntime.Initializer) {
-    // RPCs
+    // Register RPCs
     initializer.registerRpc("hello_world", helloWorld);
     initializer.registerRpc("try_join_or_create", try_join_or_create);
 
-    // Match Handlers
-    // Note: Explicit key-value mapping used for Goja compatibility
-    initializer.registerMatch("tictactoe", {
-        matchInit: matchInit, 
-        matchJoinAttempt: matchJoinAttempt, 
-        matchJoin: matchJoin, 
-        matchLeave: matchLeave, 
-        matchLoop: matchLoop, 
-        matchTerminate: matchTerminate,
-        matchSignal: matchSignal 
-    });
+    // Group handlers to avoid repetition
+    const genericGameEngine = {
+        matchInit, 
+        matchJoinAttempt, 
+        matchJoin, 
+        matchLeave, 
+        matchLoop, 
+        matchTerminate,
+        matchSignal 
+    };
 
-    logger.info("Tic-Tac-Toe Module Loaded Successfully!");
+    // Register Supported Games
+    initializer.registerMatch("tictactoe", genericGameEngine);
+    initializer.registerMatch("connect4", genericGameEngine);
+    // Add more here: initializer.registerMatch("chess", genericGameEngine);
+
+    logger.info("Multi-Game Engine Loaded Successfully! Supported: TicTacToe, Connect4");
 }
 
-// Keep InitModule for Rollup
+// Keep InitModule for Rollup/Webpack builds
 !InitModule && InitModule.bind(null);

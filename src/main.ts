@@ -234,9 +234,38 @@ const matchTerminate: nkruntime.MatchTerminateFunction = (ctx, logger, nk, dispa
 };
 
 const matchSignal: nkruntime.MatchSignalFunction = (ctx, logger, nk, dispatcher, tick, state: GameState, data) => {
-    logger.debug(`[matchSignal] Received signal at tick ${tick} with data: ${data}`);
+    logger.debug(`[matchSignal] Received signal: ${data}`);
+
+    try {
+        const signal = JSON.parse(data);
+        if (signal.type === "reset") {
+            logger.info(`[matchSignal] Resetting game state for match.`);
+            
+            // Reset the logic
+            state.board = Array(9).fill(0);
+            state.nextTurn = "X";
+            state.winner = null;
+
+            // Broadcast the fresh state to all players
+            dispatcher.broadcastMessage(1, JSON.stringify(state));
+            
+            return { state, data: JSON.stringify({ status: "success" }) };
+        }
+    } catch (e) {
+        logger.error(`[matchSignal] Failed to parse signal data: ${data}`);
+    }
+
     return { state, data };
 };
+
+const resetMatchRpc: nkruntime.RpcFunction = function (ctx, logger, nk, payload) {
+    if (!payload) throw new Error("Match ID required");
+    const { matchId } = JSON.parse(payload);
+
+    // Sends a signal to the running match instance
+    const response = nk.matchSignal(matchId, JSON.stringify({ type: "reset" }));
+    return response || JSON.stringify({ status: "ok" });
+}
 
 // =======================================================================
 // PART 3: MODULE REGISTRATION
@@ -250,6 +279,8 @@ function InitModule(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkrunt
     
     logger.debug("[InitModule] Registering RPC: try_join_or_create");
     initializer.registerRpc("try_join_or_create", try_join_or_create);
+
+    initializer.registerRpc("reset_match", resetMatchRpc);
 
     logger.debug("[InitModule] Registering Match type: tictactoe");
     

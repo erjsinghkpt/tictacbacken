@@ -215,10 +215,17 @@ const matchLeave: nkruntime.MatchLeaveFunction = (ctx, logger, nk, dispatcher, t
     presences.forEach(p => {
         const mark = state.marks[p.userId];
         logger.info(`[matchLeave] User left: ${p.userId} (was playing as ${mark}). Cleaning up state.`);
-        
-        // CRITICAL: Remove the player from the dictionary so the slot opens up again
         delete state.marks[p.userId]; 
     });
+    
+    // --- NEW LOGIC: Kill the match if empty ---
+    // Count remaining real humans (ignore the bot)
+    const remainingHumans = Object.keys(state.marks).filter(id => id !== state.botUserId).length;
+
+    if (remainingHumans === 0) {
+        logger.info(`[matchLeave] No human players remain. Terminating match instance.`);
+        return null; // Returning null destroys the match!
+    }
     
     return { state };
 };
@@ -247,12 +254,18 @@ function InitModule(ctx: nkruntime.Context, logger: nkruntime.Logger, nk: nkrunt
     logger.debug("[InitModule] Registering RPC: try_join_or_create");
     initializer.registerRpc("try_join_or_create", try_join_or_create);
 
-    const genericGameEngine = {
-        matchInit, matchJoinAttempt, matchJoin, matchLeave, matchLoop, matchTerminate, matchSignal 
-    };
-
     logger.debug("[InitModule] Registering Match type: tictactoe");
-    initializer.registerMatch("tictactoe", genericGameEngine);
+    
+    // THE FIX: Explicitly define the key-value pairs so the bundler doesn't mangle them
+    initializer.registerMatch("tictactoe", {
+        matchInit: matchInit,
+        matchJoinAttempt: matchJoinAttempt,
+        matchJoin: matchJoin,
+        matchLeave: matchLeave,
+        matchLoop: matchLoop,
+        matchTerminate: matchTerminate,
+        matchSignal: matchSignal
+    });
 
     logger.info("[InitModule] Game Engine Loaded Successfully! Supported: TicTacToe");
 }

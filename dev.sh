@@ -14,6 +14,33 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 
+# --- 5. Automated Curl Test 1 ---
+echo "🧪 Testing hello_world RPC..."
+RESPONSE=$(curl -s -X POST "http://13.204.23.151:7350/v2/rpc/hello_world?http_key=defaultkey" \
+     -H "Content-Type: application/json" -d '"{}"')
+
+if [[ $RESPONSE == *"Fresh Server says Hello!"* ]]; then
+    echo "✅ Hello World RPC is working!"
+else
+    echo "❌ TEST FAILED: hello_world returned incorrect data. Response: $RESPONSE"
+    exit 1
+fi
+
+# --- 6. Automated Curl Test 2 ---
+echo "🧪 Testing try_join_or_create RPC..."
+RESPONSE1=$(curl -s -X POST "http://13.204.23.151:7350/v2/rpc/try_join_or_create?http_key=defaultkey" \
+     -H "Content-Type: application/json" -d '"{}"')
+
+if [[ $RESPONSE1 == *"matchId"* ]]; then
+    echo "✅ Match Creation is working!"
+    echo "🎉 DEPLOYMENT COMPLETELY SUCCESSFUL!"
+else
+    echo "❌ TEST FAILED: try_join_or_create did not return a match ID."
+    echo "Response received: $RESPONSE1"
+    echo "🔥 CHECKING LOGS FOR ERRORS:"
+    docker-compose logs nakama
+    exit 1
+fi
 # --- 3. Deploy ---
 echo "🚀 Starting Docker containers..."
 docker-compose up -d
@@ -39,30 +66,3 @@ while ! curl -s http://127.0.0.1:7350 > /dev/null; do
 done
 echo -e "\n🟢 Nakama is Awake!"
 
-# --- 5. Automated Curl Test 1 ---
-echo "🧪 Testing hello_world RPC..."
-RESPONSE=$(curl -s -X POST "http://127.0.0.1:7350/v2/rpc/hello_world?http_key=defaultkey" \
-     -H "Content-Type: application/json" -d '"{}"')
-
-if [[ $RESPONSE == *"Fresh Server says Hello!"* ]]; then
-    echo "✅ Hello World RPC is working!"
-else
-    echo "❌ TEST FAILED: hello_world returned incorrect data. Response: $RESPONSE"
-    exit 1
-fi
-
-# --- 6. Automated Curl Test 2 ---
-echo "🧪 Testing try_join_or_create RPC..."
-RESPONSE1=$(curl -s -X POST "http://127.0.0.1:7350/v2/rpc/try_join_or_create?http_key=defaultkey" \
-     -H "Content-Type: application/json" -d '"{}"')
-
-if [[ $RESPONSE1 == *"matchId"* ]]; then
-    echo "✅ Match Creation is working!"
-    echo "🎉 DEPLOYMENT COMPLETELY SUCCESSFUL!"
-else
-    echo "❌ TEST FAILED: try_join_or_create did not return a match ID."
-    echo "Response received: $RESPONSE1"
-    echo "🔥 CHECKING LOGS FOR ERRORS:"
-    docker-compose logs nakama
-    exit 1
-fi

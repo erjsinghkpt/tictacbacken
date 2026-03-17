@@ -5,7 +5,7 @@
 # ==========================================
 
 # Your Server Configuration
-SERVER_IP="65.1.85.180"
+SERVER_IP="13.204.23.151"
 SSH_KEY="/Users/jatinderpal.singh/Downloads/LightsailDefaultKey-ap-south-1.pem"
 USER="ubuntu"
 REMOTE_DIR="Backend"
